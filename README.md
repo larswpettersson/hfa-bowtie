@@ -52,6 +52,10 @@ The editor also runs fully offline. [`Bowtie_offline.html`](https://larswpetters
 - **No overlaps**: barriers in one column never cover the same row. A barrier that would collide (after a move, a new link or a moved card) gets a column of its own right after; empty columns are dropped
 - **Responsive**: Works on desktop and mobile browsers
 
+## Projects and links between diagrams
+
+**Open folder…** opens a folder with one diagram per JSON file as a project. A consequence can be linked to a cause in another diagram (select it and press **K**). Linked cards have a link icon at the bottom left; a click (or **O**) opens the other diagram, and the breadcrumb and the browser's Back button lead back. In Edge and Chrome **Save** writes the changed files into the folder; in Safari and Firefox they are downloaded, and the whole project can be downloaded as a zip. Requirements: [hfa-ds/docs/design-bowtie.md](https://github.com/larswpettersson/hfa-ds/blob/main/docs/design-bowtie.md).
+
 ## AI analysis
 
 Press **AI…** in the toolbar (or **A**) to open the analysis panel on the right. It works the same way as the AI analysis in the [STPA workbench](https://larswpettersson.github.io/hfa-stpa/workbench/):

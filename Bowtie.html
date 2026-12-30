@@ -155,6 +155,29 @@
     .action-btn.is-flashed { box-shadow: inset 0 0 4px 4px rgba(0, 0, 0, 0.2); }
 
     .ul { text-decoration: underline; }
+    .action-btn[hidden] { display: none; }
+
+    /* Project (hfa-ds design principles 6): folder controls, breadcrumb and link icons. */
+    .project-controls { display: inline-flex; align-items: center; gap: 8px; margin-left: 16px; }
+    .project-controls input[hidden] { display: none; }
+    select.action-btn { max-width: 240px; }
+    .crumbs { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; margin-left: auto; font-size: 14px; }
+    .crumbs[hidden] { display: none; }
+    .crumbs .sep { color: var(--color-foreground-muted); }
+    .crumbs button, .crumbs span[aria-current] { font: inherit; padding: 2px 4px; }
+    .crumbs button { color: var(--color-foreground-muted); background: none; border: 0; border-radius: 4px; cursor: pointer; text-decoration: underline; }
+    .crumbs span[aria-current] { font-weight: 600; }
+    /* The link icon sits at the bottom left of a cause or consequence, as in FETA. Broken differs by shape, not only colour. */
+    .link-chip { align-self: flex-start; display: inline-flex; align-items: center; gap: 4px; min-width: 30px; height: 24px; padding: 0 5px; margin-left: -2px;
+      font: inherit; font-size: 14px; font-weight: 600; color: var(--color-foreground); background: var(--color-background-base);
+      border: 1px solid var(--color-foreground-muted); border-radius: 6px; cursor: pointer; }
+    .link-chip:hover { border-color: var(--color-foreground); }
+    .link-chip svg { width: 20px; height: 14px; }
+    .card.is-unaffected .link-chip { color: inherit; background: transparent; }
+    .link-dialog fieldset { border: 0; padding: 0; margin: 12px 0 0; }
+    .link-dialog legend { font-weight: 600; padding: 0; margin-bottom: 4px; }
+    .link-dialog label { display: flex; gap: 8px; align-items: baseline; padding: 3px 0; cursor: pointer; }
+    .confirm-actions.is-list { flex-direction: column; align-items: stretch; }
 
     .bowtie-wrap {
       min-width: 0;
@@ -601,7 +624,7 @@
       html, body { height: auto; min-height: 0; }
       .app { height: auto; padding: 0; display: block; }
       .app-title { margin-bottom: 8px; }
-      .toolbar-wrap, .help-dialog { display: none !important; }
+      .toolbar-wrap, .help-dialog, #linkConsequence, .crumbs { display: none !important; }
       .bowtie-application { display: block; }
       /* Print at the on-screen layout size, scaled uniformly to one page. The JS
          beforeprint handler sets --print-w/-h/-scale. Connector coordinates are
@@ -632,6 +655,12 @@
         <button type="button" class="action-btn" data-action="exportState" title="Save the diagram as a JSON file">Save</button>
         <button type="button" class="action-btn" data-action="undo" title="Undo the last change (Ctrl/⌘+Z)">Undo</button>
         <button type="button" class="action-btn" data-action="toggleHelp" data-shortcut="?" title="Visa genvägar och förkortningar (?)" aria-label="Visa genvägar och förkortningar" aria-haspopup="dialog">?</button>
+        <span class="project-controls">
+          <button type="button" class="action-btn" id="openFolder" title="Open a folder of diagrams as a project, with links between them">Open folder…</button>
+          <select class="action-btn" id="diagramList" aria-label="Diagram in the project" title="Diagrams in the project (• has unsaved changes)" hidden></select>
+          <button type="button" class="action-btn" id="downloadZip" title="Download the whole project as a zip file" hidden>Download .zip</button>
+          <input type="file" id="open-folder-input" webkitdirectory multiple hidden />
+        </span>
         <button type="button" class="theme-toggle" data-action="toggleTheme" role="switch" aria-checked="false" aria-label="Dark theme" title="Switch between the light and the dark theme"><span class="knob" aria-hidden="true"><svg class="sun" viewBox="0 0 14 14"><circle cx="7" cy="7" r="3" fill="none" stroke="currentColor" stroke-width="1.1"/><path d="M7 .5v2M7 11.5v2M.5 7h2M11.5 7h2M2.4 2.4l1.4 1.4M10.2 10.2l1.4 1.4M2.4 11.6l1.4-1.4M10.2 3.8l1.4-1.4" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linecap="round"/></svg><svg class="moon" viewBox="0 0 14 14"><path d="M11.5 9A5 5 0 0 1 5 2.5a5 5 0 1 0 6.5 6.5z" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linejoin="round"/></svg></span></button>
         <input type="file" id="import-state-file" accept=".json,application/json" hidden />
       </div>
@@ -646,6 +675,7 @@
           <button type="button" class="action-btn" aria-label="Add Reactive Barrier" data-action="addReactiveBarrier" data-shortcut="r" aria-keyshortcuts="R" title="Add a reactive barrier"><span class="btn-label">Add <span class="ul">R</span>eactive Barrier</span></button>
           <button type="button" class="action-btn" aria-label="Add Consequence" data-action="addConsequence" data-shortcut="q" aria-keyshortcuts="Q" title="Add a consequence"><span class="btn-label">Add Conse<span class="ul">q</span>uence</span></button>
           <span class="link-bar" id="linkBar" role="status" aria-live="polite" style="visibility:hidden"></span>
+          <nav class="crumbs" id="crumbs" aria-label="Path through the diagrams" hidden></nav>
         </div>
         <div class="panel-body">
       <div class="bowtie-wrap">
@@ -752,6 +782,13 @@
             <dt>A</dt><dd>Öppna / stäng AI-analyspanelen</dd>
           </dl>
 
+          <h3>Projekt (Open folder…)</h3>
+          <dl>
+            <dt>K</dt><dd>Länka den markerade konsekvensen till en orsak i ett annat diagram</dd>
+            <dt>O</dt><dd>Följ länken på det markerade eller indikerade kortet</dd>
+            <dt>Webbläsarens bakåt / framåt</dt><dd>Gå ett steg i stigen mellan diagrammen</dd>
+          </dl>
+
           <h3>Redigera</h3>
           <dl>
             <dt>Klick</dt><dd>Markerar blocket (inte texten)</dd>
@@ -835,6 +872,7 @@
   </div>
   <div class="status-message" id="statusMessage" role="status" aria-live="polite"></div>
   <script src="scripts/bowtie-app.js"></script>
+  <script src="scripts/bowtie-project.js"></script>
   <script src="scripts/ai-assist.js"></script>
   <script src="scripts/bowtie-ai.js"></script>
 </body>
