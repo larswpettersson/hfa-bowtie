@@ -656,15 +656,61 @@
 
   const DIAGRAM_VERSION = 1;
 
+  // What the project layer (bowtie-project.js) plugs in. Without it the editor handles one file at a time.
+  const hooks = {};
+
+  // ---------- Permanent ids (BOWTIE-UID) ----------
+
+  /** A UUID version 4. crypto.randomUUID is missing on pages served over plain http. */
+  function newUid() {
+    if (crypto.randomUUID) return crypto.randomUUID();
+    const b = crypto.getRandomValues(new Uint8Array(16));
+    b[6] = (b[6] & 0x0f) | 0x40;
+    b[8] = (b[8] & 0x3f) | 0x80;
+    const h = Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
+    return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
+  }
+
+  const linkable = (s) => [...s.left.causes, ...s.left.barriers, ...s.right.consequences, ...s.right.barriers];
+
+  /** Give the diagram and every cause, consequence and barrier a uid, if it has none. A uid is never changed here. */
+  function ensureUids(s) {
+    if (!s.uid) s.uid = newUid();
+    linkable(s).forEach((x) => { if (!x.uid) x.uid = newUid(); });
+    return s;
+  }
+
+  /* Fields are always written in the same order, so that a change gives a small diff (design principles 6.5).
+     Unknown fields are kept, after the known ones; "links" is last and left out when empty. */
+  const CARD_FIELDS = ["id", "uid", "domId", "idTagId", "description", "row", "connectorTarget"];
+  const BARRIER_FIELDS = ["barrierId", "id", "uid", "ref", "description", "col", "strength", "status", "protects", "everLinked", "authoredSegments"];
+
+  function inOrder(obj, fields) {
+    const out = {};
+    fields.forEach((k) => { if (obj[k] !== undefined) out[k] = obj[k]; });
+    Object.keys(obj).forEach((k) => { if (!(k in out) && k !== "links") out[k] = obj[k]; });
+    if (obj.links !== undefined && !(Array.isArray(obj.links) && !obj.links.length)) out.links = obj.links;
+    return out;
+  }
+
   function serializeState(source = state) {
+    const s = JSON.parse(JSON.stringify(source));
     return {
       version: DIAGRAM_VERSION,
-      meta: JSON.parse(JSON.stringify(source.meta)),
-      hazard: JSON.parse(JSON.stringify(source.hazard)),
-      topEvent: JSON.parse(JSON.stringify(source.topEvent)),
-      left: JSON.parse(JSON.stringify(source.left)),
-      right: JSON.parse(JSON.stringify(source.right)),
+      uid: s.uid,
+      meta: s.meta,
+      hazard: s.hazard,
+      topEvent: s.topEvent,
+      left: { ...s.left, causes: s.left.causes.map((c) => inOrder(c, CARD_FIELDS)), barriers: s.left.barriers.map((b) => inOrder(b, BARRIER_FIELDS)) },
+      right: { ...s.right, consequences: s.right.consequences.map((c) => inOrder(c, CARD_FIELDS)), barriers: s.right.barriers.map((b) => inOrder(b, BARRIER_FIELDS)) },
     };
+  }
+
+  /** The text of a saved file. The theme is a preference and is not part of the file. */
+  function fileText(source = state) {
+    const s = serializeState(source);
+    delete s.meta.theme;
+    return JSON.stringify({ $comment: FORMAT_NOTE, ...s }, null, 2) + "\n";
   }
 
   function normalizeImportedState(raw) {
@@ -807,6 +853,7 @@
     clearComponentSelection();
 
     state = nextState;
+    ensureUids(state);
     layoutBarriers(state, "left");
     layoutBarriers(state, "right");
     validateState(state);
@@ -830,29 +877,34 @@
     `Texts: hazard.label, topEvent.label and every description are at most ${MAX_TEXT_CHARS} characters; the tool warns from ${WARN_TEXT_CHARS}. Put longer explanations in another document and refer to it. On screen a text shows at most its first ${MAX_VISIBLE_CHARS} characters and ${MAX_VISIBLE_LINES} lines, followed by "..."; the whole text is kept.`,
     "Ids: causes C1, C2 …, consequences K1, K2 …, preventive barriers P1 …, reactive barriers R1 …; unique. The number in the id is what the link keys use (C12 is 12).",
     "left.causes and right.consequences: row is 1..left.rows (right.rows for consequences); domId is c-<id>, idTagId is id-<id>, connectorTarget is id-<topEvent.id>.",
+    "uid: a UUID version 4 on the diagram and on every cause, consequence and barrier. It never changes; a copy gets a new one. The tool adds missing ones. A consequence may have links: [{ \"diagram\": \"<file name in the same folder>\", \"element\": \"<uid of a cause in that file>\" }].",
     "Barriers: barrierId is the id in lower case. col is the grid column: preventive barriers 2..left.barrierCols+1 (column 1 holds the causes), reactive barriers 1..right.barrierCols (the consequences come after). protects lists the idTagId of the causes or consequences the barrier protects, on its own side. everLinked and authoredSegments are layout state written by the tool; copy them as they are.",
     'Barrier strength: "Normal", "Strong" or "Weak". Status: "Implemented", "Partly Implemented", "Not Implemented", "To be implemented" or "Unknown".',
   ];
 
-  function exportStateToFile() {
-    const json = JSON.stringify({ $comment: FORMAT_NOTE, ...serializeState() }, null, 2);
-    const blob = new Blob([json], { type: "application/json" });
+  function download(blob, name) {
     const url = URL.createObjectURL(blob);
     const anchor = document.createElement("a");
     anchor.href = url;
-    anchor.download = "bowtie.json";
+    anchor.download = name;
     document.body.appendChild(anchor);
     anchor.click();
     anchor.remove();
     URL.revokeObjectURL(url);
+  }
+
+  /** Save: the diagram as one file, or in a project the changed files. */
+  function exportStateToFile() {
+    if (hooks.isProject?.()) return hooks.saveProject();
+    download(new Blob([fileText()], { type: "application/json" }), "bowtie.json");
     markSaved();
   }
 
   // ---------- Unsaved changes and New (hfa-ds design principles 4.3, 4.4) ----------
 
   let savedFingerprint = null;
-  const fingerprint = () => {
-    const s = serializeState();
+  const fingerprint = (source = state) => {
+    const s = serializeState(source);
     delete s.meta.theme; // the theme is not part of the analysis
     return JSON.stringify(s);
   };
@@ -861,11 +913,12 @@
     savedFingerprint = fingerprint();
   }
   function hasUnsavedChanges() {
+    if (hooks.isProject?.()) return hooks.projectChanged();
     return !!state && fingerprint() !== savedFingerprint;
   }
 
   /** A small modal with the given buttons; resolves to the value of the button pressed ("" on Esc). */
-  function choose({ title, message, buttons }) {
+  function choose({ title, message, buttons, list = false }) {
     return new Promise((resolve) => {
       const dlg = document.createElement("dialog");
       dlg.className = "help-dialog confirm-dialog";
@@ -874,7 +927,7 @@
       const p = document.createElement("p");
       p.textContent = message;
       const row = document.createElement("div");
-      row.className = "confirm-actions";
+      row.className = list ? "confirm-actions is-list" : "confirm-actions";
       buttons.forEach(([value, label]) => {
         const b = document.createElement("button");
         b.type = "button";
@@ -904,7 +957,7 @@
       message: `The diagram has changes that are not saved. ${what}`,
       buttons: [["cancel", "Cancel"], ["discard", "Don't save"], ["save", "Save"]],
     });
-    if (answer === "save") exportStateToFile();
+    if (answer === "save" && (await exportStateToFile()) === false) return false;
     return answer === "save" || answer === "discard";
   }
 
@@ -952,7 +1005,10 @@
       });
       if (answer !== "new") return;
     }
-    applyState(deserializeState(exampleDiagram()), { record: true });
+    const inProject = hooks.isProject?.();
+    hooks.closeProject?.();
+    // Leaving a project starts a new history: the old one belongs to a file in the project.
+    applyState(deserializeState(exampleDiagram()), { record: !inProject });
     markSaved();
     window.BowtieAssist?.clear?.();
     showStatus("New diagram: a small example. Ctrl/⌘+Z undoes it.");
@@ -975,6 +1031,8 @@
           );
           if (!proceed) return;
         }
+        normalized.meta.theme = state.meta.theme;
+        hooks.closeProject?.();
         applyState(normalized);
         markSaved();
       } catch (err) {
@@ -1569,6 +1627,8 @@
       writeEditableText(desc, truncateDescription(card.description));
     }
 
+    hooks.decorateCard?.(el, card, kind);
+
     wireDescriptionEditing(
       desc,
       () => card.description,
@@ -1798,18 +1858,21 @@
     applyLinkModeUI();
     fitAllBarrierDescriptions();
     updateTabOrder();
+    hooks.rendered?.();
   }
 
   /** Apply a change, then lay the barriers out so none overlap (see layoutBarriers). `hint` says which barriers
       keep their column when two collide (prefer) and which give way (defer). */
   function commit(mutator, hint = {}) {
     mutator(state);
+    ensureUids(state);
     layoutBarriers(state, "left", hint);
     layoutBarriers(state, "right", hint);
     validateState(state);
     render(state);
     buildConnectors();
     recordStateHistory();
+    hooks.rendered?.();
   }
 
   /** Rows a barrier covers: from what it protects once linked, else from its authored segments. */
@@ -1980,7 +2043,7 @@
   // ---------- Tab order ----------
 
   function fieldsOf(el) {
-    return el ? Array.from(el.querySelectorAll(".desc-text")) : [];
+    return el ? Array.from(el.querySelectorAll(".desc-text, .link-chip")) : [];
   }
 
   function firstBarrierSegmentsInColumnOrder(zone) {
@@ -2538,7 +2601,9 @@
     });
   }
 
+  const THEME_KEY = "hfa-bowtie:theme";
   function setTheme(theme) {
+    try { localStorage.setItem(THEME_KEY, theme); } catch (_) { /* private window */ }
     commit((s) => {
       s.meta.theme = theme;
     });
@@ -2557,6 +2622,7 @@
     importState: () => openFile(),
     newDiagram: () => newDiagram(),
     undo,
+    linkConsequence: () => hooks.editLinks?.(),
     toggleHelp: () => {
       const dlg = document.getElementById("help-dialog");
       if (!dlg) return;
@@ -2652,6 +2718,7 @@
     if (document.activeElement && document.activeElement.isContentEditable) return;
 
     if (evt.key === "Enter" && !evt.shiftKey) {
+      if (document.activeElement?.matches?.(".link-chip, .crumb")) return;
       evt.preventDefault();
       evt.stopImmediatePropagation();
       const barrierId = ui.activeBarrierId;
@@ -2794,6 +2861,7 @@
   });
 
   document.addEventListener("click", (evt) => {
+    if (evt.target.closest(".link-chip, .project-controls, .crumbs, #linkConsequence")) return; // handled by bowtie-project.js
     const clickedField = evt.target.closest(".id-tag, .desc-text");
     if (clickedField && clickedField === document.activeElement) return; // a click in the text being edited
     const editing = document.activeElement;
@@ -2880,6 +2948,8 @@
 
   document.addEventListener("keydown", (evt) => {
     const active = document.activeElement;
+    // Enter on a focused link icon or breadcrumb step presses it.
+    if (evt.key === "Enter" && active?.matches?.(".link-chip, .crumb")) return;
 
     if (active?.isContentEditable) {
       if (evt.key === "Escape") {
@@ -3046,7 +3116,8 @@
 
   // ---------- Init ----------
 
-  state = hydrateFromDom();
+  state = ensureUids(hydrateFromDom());
+  try { if (localStorage.getItem(THEME_KEY) === "dark") state.meta.theme = "dark"; } catch (_) { /* private window */ }
   render(state);
   buildConnectors();
   markSaved();
@@ -3061,6 +3132,51 @@
     if (errors.length) throw new Error(formatImportValidationMessage(errors, []));
     applyState(next, { record: true });
   }
+
+  window.BowtieCore = {
+    hooks,
+    newUid,
+    ensureUids,
+    state: () => state,
+    deserialize: deserializeState,
+    validate: validateImportState,
+    fileText,
+    fingerprint,
+    download,
+    choose,
+    showStatus,
+    commit,
+    askAboutUnsaved,
+    /** Lay the barriers out as when the diagram is shown, so that showing it does not count as a change. */
+    prepare: (s) => { ensureUids(s); layoutBarriers(s, "left"); layoutBarriers(s, "right"); return s; },
+    /** Finish an edit and link mode, so that the current diagram can be left or saved. */
+    settle: () => {
+      if (document.activeElement?.isContentEditable) document.activeElement.blur();
+      applyLinkMode();
+    },
+    /** The current diagram with its undo history, to come back to. */
+    stash: () => ({ state, history: stateHistory, historyIndex: stateHistoryIndex, saved: savedFingerprint }),
+    /** Show a stashed diagram; the theme stays as it is now. */
+    restore: (doc) => {
+      clearLinkModeUI(ui.activeBarrierId);
+      editSession = null;
+      clearComponentSelection();
+      indicationOrigin = null;
+      doc.state.meta.theme = state.meta.theme;
+      state = doc.state;
+      stateHistory = doc.history || [snapshotState()];
+      stateHistoryIndex = doc.history ? doc.historyIndex : 0;
+      savedFingerprint = doc.saved;
+      render(state);
+      buildConnectors();
+    },
+    markSaved: (value) => { savedFingerprint = value; },
+    select: (el) => { if (ui.activeBarrierId) applyLinkMode(); if (el) selectComponent(el); else clearComponentSelection(); },
+    currentCard: () => {
+      const el = getKeyboardHoverEl() || getSelectedComponentEl();
+      return el?.classList.contains("card") ? el : null;
+    },
+  };
 
   window.BowtieEditor = {
     getState: () => serializeState(),

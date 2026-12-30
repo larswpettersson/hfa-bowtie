@@ -136,8 +136,14 @@ For a complete bowtie give the compact form without "patch".`;
     const s = JSON.parse(JSON.stringify(base));
     s.hazard = { id: c.hazard?.id || s.hazard.id, label: String(c.hazard?.label ?? s.hazard.label) };
     s.topEvent = { id: c.topEvent?.id || s.topEvent.id, label: String(c.topEvent?.label ?? s.topEvent.label) };
-    const card = (x) => ({ id: String(x.id), description: String(x.description ?? "") });
-    const barrier = (x) => ({ barrierId: String(x.id).toLowerCase(), id: String(x.id), description: String(x.description ?? ""),
+    // The model does not see uid and links; they stay on the element with the same id.
+    const before = new Map([...base.left.causes, ...base.right.consequences, ...base.left.barriers, ...base.right.barriers].map((x) => [x.id, x]));
+    const kept = (id) => {
+      const old = before.get(id);
+      return old ? { uid: old.uid, ...(old.ref ? { ref: old.ref } : {}), ...(old.links ? { links: old.links } : {}) } : {};
+    };
+    const card = (x) => ({ id: String(x.id), ...kept(String(x.id)), description: String(x.description ?? "") });
+    const barrier = (x) => ({ ...kept(String(x.id)), barrierId: String(x.id).toLowerCase(), id: String(x.id), description: String(x.description ?? ""),
       strength: fixStrength(x.strength), status: fixStatus(x.status), protects: (x.protects || []).map((id) => `id-${id}`),
       keepCol: Number.isInteger(x.col) ? x.col : undefined });
     s.left.causes = (c.causes || []).map(card);
@@ -208,7 +214,14 @@ For a complete bowtie give the compact form without "patch".`;
     return { compact: c, stats };
   }
 
+  // In a project the answer belongs to the diagram that was shown when it arrived; it is not applied to another one.
+  const madeFor = new WeakMap();
+  function sameDiagram(uid) {
+    if (uid && editor.getState().uid !== uid) throw new Error("This belongs to another diagram in the project. Go back to that diagram first.");
+  }
+
   function inspect(obj) {
+    if (obj && typeof obj === "object" && !madeFor.has(obj)) madeFor.set(obj, editor.getState().uid);
     if (obj.patch === true) {
       const n = (k) => (Array.isArray(obj[k]) ? obj[k].length : 0);
       const parts = [["causes", "causes"], ["preventiveBarriers", "preventive barriers"], ["consequences", "consequences"], ["reactiveBarriers", "reactive barriers"]]
@@ -227,6 +240,7 @@ For a complete bowtie give the compact form without "patch".`;
   }
 
   function apply(obj) {
+    if (window.BowtieProject?.isOpen()) sameDiagram(madeFor.get(obj));
     const cur = editor.getState();
     if (obj.patch === true) {
       const { compact, stats } = applyPatch(cur, obj);
@@ -251,7 +265,13 @@ For a complete bowtie give the compact form without "patch".`;
     inspect,
     apply,
     snapshot: () => editor.getState(),
-    restore: (snap) => editor.replaceState(snap),
+    restore: (snap) => {
+      if (window.BowtieProject?.isOpen() && editor.getState().uid !== snap.uid) {
+        window.BowtieCore.showStatus("Revert belongs to another diagram in the project. Go back to that diagram first.", "warning");
+        return;
+      }
+      editor.replaceState(snap);
+    },
     welcome: "Pick a provider in **Settings…**, then use a quick action or ask a question. The bowtie is sent with every request; select cards or a barrier to focus on them.",
     exportName: "bowtie-analysis",
   });
